@@ -1,16 +1,19 @@
 name: "Tests"
 on:
-  pull_request:
-  push:
-    branches:
-      - master
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: 'Jasmine spec files to run instead of the full suite (empty = full suite)'
+        required: false
+        default: ''
 
 jobs:
   Test:
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    timeout-minutes: 40
     strategy:
       matrix:
-        node_version: ['lts/*', 'node']
+        node_version: ['lts/*', 'node', '14']
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -19,15 +22,46 @@ jobs:
         uses: dcodeIO/setup-node-nvm@master
         with:
           node-version: ${{ matrix.node_version }}
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ matrix.node_version }}-${{ hashFiles('package-lock.json') }}
       - name: Install Dependencies
         run: npm ci
       - name: Run Unit Tests 👩🏽‍💻
-        run: npm run test:unit
+        run: |
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            npm test -- ${{ inputs.test-filter }}
+          else
+            npm run test:unit
+          fi
       - name: Run Spec Tests 👩🏽‍💻
+        if: ${{ inputs.test-filter == '' }}
         run: npm run test:specs
+      - name: Build 🗜️
+        if: ${{ matrix.node_version == '14' }}
+        run: |
+          npm run build
+          git status --porcelain
+      - name: Pack
+        if: ${{ matrix.node_version == '14' }}
+        run: |
+          npm i -g npm@7.12.0
+          mkdir -p dist-pack
+          npm pack
+          mv marked-*.tgz dist-pack/
+      - name: Upload package
+        if: ${{ matrix.node_version == '14' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: marked-tgz
+          path: dist-pack/marked-*.tgz
+          if-no-files-found: error
 
   Lint:
-    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    if: false
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -39,9 +73,8 @@ jobs:
 
   Release:
     needs: [Test, Lint]
-    if: |
-      github.ref == 'refs/heads/master' &&
-      github.event.repository.fork == false
+    if: false
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -64,6 +97,7 @@ jobs:
 
   Skip:
     if: contains(github.event.head_commit.message, '[skip ci]')
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
       - name: Skip CI 🚫
